@@ -154,29 +154,28 @@ overhead-bound ไม่ใช่ compute-bound → GPU ไม่มีอะไ
 
 ## ใช้งาน
 
-โครงสร้างโปรเจค (`D:\repo\win-ocr`):
+โครงสร้างโปรเจค (clone จาก `github.com/panupongkongkate/win-ocr`):
 
 ```
 DISCOVERY.md                 ← ไฟล์นี้ (เรื่องเล่า)
-README.md                    ← วิธีใช้ + สรุปเชิงเทคนิค
+README.md                    ← วิธีใช้ (สำหรับคน clone)
+example.py                   ← ตัวอย่างเรียกใช้: python example.py รูป.png
 oneocr/oneocr.py             ← wrapper ctypes (จาก github.com/AuroraWright/oneocr)
 oneocr/{oneocr.dll, oneocr.onemodel, onnxruntime.dll}
-                             ← สำเนาสำรอง 3 ไฟล์จากแพ็กเกจ ScreenSketch
+                             ← เอนจิน+โมเดล แนบมากับ repo ใช้ได้ทันที
 output/                      ← ผลทดสอบ
 ```
 
-runtime จริงโหลดจาก `C:\Users\Ment\.config\oneocr\` (ชุดเดียวกัน) —
-ถ้าโฟลเดอร์นั้นหาย ก๊อป 3 ไฟล์จาก `oneocr/` ของโปรเจคนี้กลับไปได้เลย
-
-ตัวอย่างเรียกใช้ (env ที่มี PIL — ใช้ตัวไหนก็ได้):
+ใช้งาน (Windows 10/11 x64, ต้องมีแค่ Python + Pillow):
 
 ```bash
-D:/repo/unlimited-ocr/env/Scripts/python.exe -c "
-import sys; sys.path.insert(0, r'D:\repo\win-ocr\oneocr')
-from PIL import Image; import oneocr
-print(oneocr.OcrEngine().recognize_pil(Image.open(r'รูป.png'))['text'])
-"
+git clone https://github.com/panupongkongkate/win-ocr.git
+cd win-ocr && pip install pillow
+python example.py samples/thai-novel-page.png
 ```
+
+wrapper โหลดโมเดลจากโฟลเดอร์ `oneocr/` ของ repo อัตโนมัติ
+(ถ้ามี `~/.config/oneocr/` จะใช้ของตำแหน่งนั้นก่อน)
 
 ข้อจำกัด: รูปต้องกว้าง/สูง 50–10000 px; ไม่มีทางเลือก execution provider (CPU เท่านั้น);
 เป็น API ไม่เป็นทางการ อาจหายไปเมื่อ Windows อัปเดต (ถ้าหาย ก๊อปใหม่จากแพ็กเกจ ScreenSketch รุ่นใหม่)

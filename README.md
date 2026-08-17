@@ -1,58 +1,91 @@
-# win-ocr — OneOCR: Thai OCR เร็วสุดบนเครื่องนี้
+# win-ocr — OneOCR: อ่านภาษาไทยจากรูป 0.17 วิ/รูป บน CPU (เอนจินลับของ Windows)
 
 OCR ภาษาไทย (และอีกหลายภาษา) ด้วย **OneOCR** — เอนจินเดียวกับ Snipping Tool → Text Actions
-CPU ล้วน **0.17 วิ/รูป** ไม่ต้องเน็ต ไม่ต้อง GPU ไม่ต้อง admin
+CPU ล้วน **0.17 วิ/รูป** ไม่ต้องเน็ต ไม่ต้อง GPU/NPU ไม่ต้อง admin — โมเดลกับเอนจินแนบมากับ repo ครบ
 
-> 📖 เรื่องเต็มว่าเจอมันได้ไง → [DISCOVERY.md](DISCOVERY.md)
+> 📖 เจอมันได้ยังไง → [DISCOVERY.md](DISCOVERY.md)
 
-## ใช้งาน
+## เริ่มใช้ (Windows 10/11 x64)
+
+สิ่งที่ต้องมี: **Python 3 + Pillow** เท่านั้น
 
 ```bash
-D:/repo/unlimited-ocr/env/Scripts/python.exe -c "
-import sys; sys.path.insert(0, r'D:\repo\win-ocr\oneocr')
-from PIL import Image; import oneocr
-print(oneocr.OcrEngine().recognize_pil(Image.open(r'รูป.png'))['text'])
-"
+git clone https://github.com/panupongkongkate/win-ocr.git
+cd win-ocr
+pip install pillow
+python example.py samples/thai-novel-page.png
 ```
 
-- ต้องมี env ที่มี `PIL` (ใช้ของ unlimited-ocr ได้)
-- runtime โหลดโมเดลจาก `C:\Users\Ment\.config\oneocr\` (สร้างโฟลเดอร์ถ้ายังไม่มี แล้วใส่ 3 ไฟล์จากขั้นตอน "ที่มาของไฟล์" ด้านล่าง) — ถ้าหาย ก๊อป 3 ไฟล์
-  (`oneocr.dll`, `oneocr.onemodel`, `onnxruntime.dll`) จากโฟลเดอร์ `oneocr\` ของโปรเจคนี้กลับไป
-- ผลที่คืนมา: `{'text', 'text_angle', 'lines': [{text, bounding_rect, words: [{text, bounding_rect, confidence}]}]}`
+จะได้ข้อความไทยเต็ม ๆ ออกมาทางจอ (ลองกับรูปตัวอย่างที่แนบมาได้เลย)
+เซฟลงไฟล์: `python example.py รูป.png -o out.txt`
 
-## ตัวเลข (วัดจริง 18 ส.ค. 2026)
+โมเดลและเอนจิน (`oneocr/oneocr.dll` + `oneocr.onemodel` + `onnxruntime.dll`) อยู่ใน repo แล้ว —
+wrapper โหลดจากโฟลเดอร์นี้อัตโนมัติ ไม่ต้องตั้งค่าอะไรเพิ่ม
+(ถ้าเครื่องมี `~/.config/oneocr/` อยู่แล้วจะใช้ของตำแหน่งนั้นก่อน)
+
+## เรียกใช้จากโค้ดตัวเอง
+
+```python
+import sys
+sys.path.insert(0, r'path\to\win-ocr\oneocr')
+from PIL import Image
+import oneocr
+
+engine = oneocr.OcrEngine()          # โหลดโมเดล ~0.8 วิ (ครั้งเดียวต่อโปรแกรม)
+result = engine.recognize_pil(Image.open('รูป.png'))
+print(result['text'])
+```
+
+ผลที่คืนมา:
+
+```python
+{
+  'text': '...',                      # ข้อความทั้งรูป (คั่นบรรทัดด้วย \n)
+  'text_angle': 0.09,                 # มุมเอียงของข้อความ (องศา)
+  'lines': [                          # ทีละบรรทัด
+    {'text': '...', 'bounding_rect': {...},
+     'words': [{'text': '...', 'bounding_rect': {...}, 'confidence': 0.99}]}
+  ]
+}
+```
+
+ข้อจำกัด: รูปต้องกว้าง/สูง 50–10000 px · CPU เท่านั้น (สลับเป็น GPU ไม่ได้ — และไม่จำเป็น)
+
+## ตัวเลข (วัดจริง 18 ส.ค. 2026, i5-13500)
 
 | รายการ | ค่า |
 |---|---|
 | init | 0.78 วิ (ครั้งเดียว/session) |
 | ต่อรูป | **0.15–0.17 วิ** |
 | CPU | ~6 คอร์ (เครื่อง 20 คอร์ รันคู่อย่างอื่นได้สบาย) |
-| GPU | ไม่ใช้เลย (build CPU-only, สลับเป็น GPU ไม่ได้ — และไม่จำเป็น) |
+| GPU | ไม่ใช้เลย |
 | แม่นไทย | ทดสอบหน้านิยาย — วรรณยุกต์/สระถูกหมด (รูปตัวอย่าง: `samples/thai-novel-page.png` · ผลจริง: `output\`) |
 
 เทียบ: Typhoon OCR (GPU 3060) แม่นกว่านิดหน่อย (~98%) — ตอนนี้ Typhoon ใช้ **~5–6 วิ/หน้า**
 vs OneOCR **0.17 วิ** = **เร็วกว่า ~30 เท่า** (แถมไม่แตะ GPU รันคู่กันได้) →
-งานทั่วไปใช้ OneOCR, งานสแกนยาก ๆ / ต้องแม่นสุด ๆ ค่อยใช้ Typhoon (`D:\repo\typhoon-ocr`, port 7862)
+งานทั่วไปใช้ OneOCR, งานสแกนยาก ๆ / ต้องแม่นสุด ๆ ค่อยใช้ Typhoon
 รายละเอียด: [DISCOVERY.md](DISCOVERY.md)
 
 ## ที่มาของไฟล์
 
-- `oneocr/oneocr.py` — wrapper ctypes จาก [AuroraWright/oneocr](https://github.com/AuroraWright/oneocr) (review ความปลอดภัยแล้ว: ไม่มี network/write/subprocess)
-- 3 ไฟล์ DLL/โมเดล — ก๊อปจากแพ็กเกจ `Microsoft.ScreenSketch` ของเครื่องตัวเอง (อ่านได้ไม่ต้อง admin;
-  **ไม่ได้ commit ขึ้น repo** เพราะเป็น binary ของ Microsoft — บรรทัดนี้คัดลอกได้เลย):
+- `oneocr/oneocr.py` — wrapper ดั้งเดิมจาก [AuroraWright/oneocr](https://github.com/AuroraWright/oneocr)
+  (เพิ่ม patch เล็กน้อย: ถ้าไม่มี `~/.config/oneocr` ให้โหลดจากโฟลเดอร์ของ repo แทน)
+- ไฟล์เอนจิน 3 ตัวใน `oneocr/` — binary ของ Microsoft ที่มาพร้อม Windows (จากแพ็กเกจ
+  `Microsoft.ScreenSketch` = Snipping Tool) แนบมากับ repo เพื่อใช้งานได้ทันที
+- หาก Windows อัปเดตแล้วอยากได้เวอร์ชันใหม่กว่าที่แนบมา ดึงจากเครื่องตัวเองได้เสมอ (ไม่ต้อง admin):
 
   ```powershell
   $src = (Get-AppxPackage Microsoft.ScreenSketch).InstallLocation + '\SnippingTool'
-  Copy-Item "$src\oneocr.dll","$src\oneocr.onemodel","$src\onnxruntime.dll" "$env:USERPROFILE\.config\oneocr\"
+  Copy-Item "$src\oneocr.dll","$src\oneocr.onemodel","$src\onnxruntime.dll" ".\oneocr\"
   ```
-- ⚠️ API ไม่เป็นทางการ — Windows อัปเดตแล้วพาธ/เวอร์ชันเปลี่ยนได้ ถ้าพังให้ก๊อปใหม่จาก
-  `(Get-AppxPackage Microsoft.ScreenSketch).InstallLocation\SnippingTool\`
 
-## เอนจินอื่นบนเครื่องนี้ (สรุป)
+- ⚠️ เป็น API ไม่เป็นทางการ — Microsoft ไม่เคยประกาศรองรับ ใช้ตามความเสี่ยงของผู้ใช้
+
+## เอนจินอื่นบนเครื่อง (สำหรับเทียบ)
 
 | เอนจิน | ไทย | ความเร็ว | ใช้เมื่อ |
 |---|---|---|---|
-| **OneOCR** (โปรเจคนี้) | ✅ ดีมาก | 0.17 วิ/รูป CPU | ค่าเริ่มต้นทุกงาน |
+| **OneOCR** (repo นี้) | ✅ ดีมาก | 0.17 วิ/รูป CPU | ค่าเริ่มต้นทุกงาน |
 | Typhoon OCR 1.5-2B | ✅ ~98% | ~5–6 วิ/หน้า (3060) | สแกนยาก/ต้องแม่นสุด |
 | Windows.Media.Ocr (รุ่นเก่า) | ❌ ไม่มีไทยใน catalog | ms | งาน EN อย่างเดียว |
-| TextRecognizer (Win App SDK) | — | — | ต้องมี NPU (เครื่องนี้ไม่มี) |
+| TextRecognizer (Win App SDK) | — | — | ต้องมี NPU |

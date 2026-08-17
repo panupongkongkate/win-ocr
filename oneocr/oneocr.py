@@ -5,9 +5,13 @@ from ctypes import Structure, byref, POINTER, c_int64, c_int32, c_float, c_ubyte
 from PIL import Image
 from contextlib import contextmanager
 
-CONFIG_DIR = os.path.join(os.path.expanduser('~'), '.config', 'oneocr')
 MODEL_NAME = 'oneocr.onemodel'
 DLL_NAME = 'oneocr.dll'
+CONFIG_DIR = os.path.join(os.path.expanduser('~'), '.config', 'oneocr')
+# Fallback: if the engine files aren't installed in ~/.config/oneocr, use the
+# copies bundled next to this script (the repo ships dll + model + onnxruntime)
+if not os.path.isfile(os.path.join(CONFIG_DIR, DLL_NAME)):
+    CONFIG_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_KEY = b"kj)TGtrK>f]b[Piow.gU+nC@s\"\"\"\"\"\"4"
 
 c_int64_p = POINTER(c_int64)

@@ -1,17 +1,43 @@
 import ctypes
 import os
 import copy
+import sys
+from pathlib import Path
 from ctypes import Structure, byref, POINTER, c_int64, c_int32, c_float, c_ubyte, c_char, c_char_p
 from PIL import Image
 from contextlib import contextmanager
 
 MODEL_NAME = 'oneocr.onemodel'
 DLL_NAME = 'oneocr.dll'
-CONFIG_DIR = os.path.join(os.path.expanduser('~'), '.config', 'oneocr')
-# Fallback: if the engine files aren't installed in ~/.config/oneocr, use the
-# copies bundled next to this script (the repo ships dll + model + onnxruntime)
-if not os.path.isfile(os.path.join(CONFIG_DIR, DLL_NAME)):
-    CONFIG_DIR = os.path.dirname(os.path.abspath(__file__))
+RUNTIME_FILES = (DLL_NAME, MODEL_NAME, 'onnxruntime.dll')
+PACKAGE_DIR = Path(__file__).resolve().parent
+
+
+def runtime_directory(runtime_dir=None):
+    """Return the first complete OneOCR runtime directory."""
+    candidates = []
+    if runtime_dir:
+        candidates.append(Path(runtime_dir))
+    if os.environ.get('ONEOCR_RUNTIME_DIR'):
+        candidates.append(Path(os.environ['ONEOCR_RUNTIME_DIR']))
+    candidates.extend((PACKAGE_DIR / 'runtime', PACKAGE_DIR))
+    for candidate in candidates:
+        if all((candidate / filename).is_file() for filename in RUNTIME_FILES):
+            return candidate.resolve()
+    searched = ', '.join(str(path) for path in candidates)
+    raise RuntimeError(
+        'OneOCR runtime files are missing. Run scripts/install-runtime.ps1 or '
+        f'set ONEOCR_RUNTIME_DIR. Searched: {searched}'
+    )
+
+
+def runtime_status(runtime_dir=None):
+    """Return a diagnostic-safe runtime status without loading a DLL."""
+    try:
+        directory = runtime_directory(runtime_dir)
+    except RuntimeError as error:
+        return {'ready': False, 'directory': None, 'error': str(error)}
+    return {'ready': True, 'directory': str(directory), 'error': None}
 MODEL_KEY = b"kj)TGtrK>f]b[Piow.gU+nC@s\"\"\"\"\"\"4"
 
 c_int64_p = POINTER(c_int64)
@@ -82,8 +108,16 @@ def suppress_output():
         os.close(original_stderr)
         os.close(devnull)
 
-class OcrEngine:    
-    def __init__(self):
+class OcrEngine:
+    def __init__(self, runtime_dir=None):
+        self.ocr_dll = None
+        self._dll_directory = None
+        self.init_options = None
+        self.pipeline = None
+        self.process_options = None
+        if sys.platform != 'win32':
+            raise RuntimeError('OneOCR only runs on Windows 10/11.')
+        self.runtime_dir = runtime_directory(runtime_dir)
         self._load_dll()
         self.init_options = self._create_init_options()
         self.pipeline = self._create_pipeline()
@@ -94,11 +128,30 @@ class OcrEngine:
                 'lines': []
             }
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+
     def __del__(self):
-        if self.ocr_dll:
+        self.close()
+
+    def close(self):
+        """Release native handles. Safe to call after a failed initialization."""
+        if self.ocr_dll and self.process_options is not None:
             self.ocr_dll.ReleaseOcrProcessOptions(self.process_options)
+        if self.ocr_dll and self.pipeline is not None:
             self.ocr_dll.ReleaseOcrPipeline(self.pipeline)
+        if self.ocr_dll and self.init_options is not None:
             self.ocr_dll.ReleaseOcrInitOptions(self.init_options)
+        self.process_options = None
+        self.pipeline = None
+        self.init_options = None
+        self.ocr_dll = None
+        if self._dll_directory is not None:
+            self._dll_directory.close()
+            self._dll_directory = None
 
     def _bind_dll_functions(self, dll, functions):
         '''Dynamically bind function specifications to DLL methods'''
@@ -111,13 +164,10 @@ class OcrEngine:
                 raise RuntimeError(f'Missing DLL function: {name}') from e
 
     def _load_dll(self):
-        self.ocr_dll = None
         try:
-            kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
-            if hasattr(kernel32, 'SetDllDirectoryW'):
-                kernel32.SetDllDirectoryW(CONFIG_DIR)
-
-            dll_path = os.path.join(CONFIG_DIR, DLL_NAME)
+            if hasattr(os, 'add_dll_directory'):
+                self._dll_directory = os.add_dll_directory(str(self.runtime_dir))
+            dll_path = self.runtime_dir / DLL_NAME
             ocr_dll = ctypes.WinDLL(dll_path)
             self._bind_dll_functions(ocr_dll, DLL_FUNCTIONS)
             self.ocr_dll = ocr_dll
@@ -138,8 +188,8 @@ class OcrEngine:
         return init_options
 
     def _create_pipeline(self):
-        model_path = os.path.join(CONFIG_DIR, MODEL_NAME)
-        model_buf = ctypes.create_string_buffer(model_path.encode())
+        model_path = self.runtime_dir / MODEL_NAME
+        model_buf = ctypes.create_string_buffer(str(model_path).encode())
         key_buf = ctypes.create_string_buffer(MODEL_KEY)
 
         pipeline = c_int64()
@@ -251,7 +301,9 @@ class OcrEngine:
                 self.process_options,
                 byref(ocr_result)
             ) != 0:
-            return self.empty_result
+            result = copy.deepcopy(self.empty_result)
+            result['error'] = 'The OneOCR runtime rejected this image.'
+            return result
 
         parsed_result = self._parse_ocr_results(ocr_result)
         self.ocr_dll.ReleaseOcrResult(ocr_result)
@@ -356,7 +408,7 @@ class OcrEngine:
         if result_code != 0:
             raise RuntimeError(f'{error_message} (Code: {result_code})')
 
-def serve():
+def serve(host='127.0.0.1', port=8001, max_upload_bytes=20 * 1024 * 1024):
     '''Initialize and run the OCR web service'''
     import json
     import uvicorn
@@ -366,19 +418,23 @@ def serve():
 
     app = FastAPI()
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=['*'],
-        allow_methods=['*'],
-        allow_headers=['*']
-    )
+    app.add_middleware(CORSMiddleware, allow_origins=[], allow_methods=['POST'])
 
     with suppress_output():
         ocr_processor = OcrEngine()
 
     @app.post('/')
     async def process_image(request: Request):
+        content_length = request.headers.get('content-length')
+        if content_length:
+            try:
+                if int(content_length) > max_upload_bytes:
+                    return Response(status_code=413, content='Image is too large.')
+            except ValueError:
+                return Response(status_code=400, content='Invalid Content-Length header.')
         image_data = await request.body()
+        if len(image_data) > max_upload_bytes:
+            return Response(status_code=413, content='Image is too large.')
         image = Image.open(BytesIO(image_data))
         result = ocr_processor.recognize_pil(image)
         return Response(
@@ -386,7 +442,7 @@ def serve():
             media_type='application/json'
         )
 
-    uvicorn.run(app, host='0.0.0.0', port=8001)
+    uvicorn.run(app, host=host, port=port)
 
 if __name__ == '__main__':
     serve()

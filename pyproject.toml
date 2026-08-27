@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "win-ocr-local"
+version = "1.0.0"
+description = "Local batch OCR CLI for the Windows OneOCR runtime"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["Pillow>=10,<13"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
+  "Operating System :: Microsoft :: Windows",
+  "Programming Language :: Python :: 3",
+]
+
+[project.optional-dependencies]
+api = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
+
+[project.scripts]
+winocr = "oneocr.cli:main"
+
+[tool.setuptools]
+packages = ["oneocr"]
